@@ -5,6 +5,14 @@ import {
 import { applyGraceNotePlaybackTiming } from './graceNotePlayback'
 import { logger } from './logger'
 import type { SwingChange, SwingUnit } from './swingPlayback'
+import {
+  type FermataRange,
+  type TempoMarkers,
+  applyFermataTempo,
+  isLegacyMuseScoreTempoExport,
+  readDirectionTempoMarkers,
+  resolveTempoChanges,
+} from './tempoPlayback'
 
 export type SamplerId = 'piano' | 'drum' | 'clap'
 
@@ -235,62 +243,11 @@ const getDurationTicks = (note: Element, divisions: number): number => {
   return Math.round((duration / divisions) * TICKS_PER_QUARTER)
 }
 
-type TempoMarkers = {
-  bpm?: number
-  fermata?: boolean
-  aTempo?: boolean
-}
-
-export const resolveTempoChanges = (
-  markersByTime: ReadonlyMap<number, TempoMarkers>,
-  fallbackBpm: number
-): TempoChange[] => {
-  const changes: TempoChange[] = []
-  let activeBpm: number | undefined
-  let restoration: { bpm: number; passedFermata: boolean } | undefined
-  let previousChange: 'faster' | 'slower' | undefined
-
-  for (const [time, markers] of [...markersByTime].sort(
-    ([left], [right]) => left - right
-  )) {
-    const { bpm, fermata, aTempo } = markers
-    if (bpm !== undefined) {
-      if (activeBpm !== undefined && bpm !== activeBpm) {
-        const change = bpm < activeBpm ? 'slower' : 'faster'
-        // 単独の加減速を対象とし、加速後に一度だけ減速した場合も
-        // 減速直前の BPM を使う。多段の加減速から復帰先は推測しない。
-        const canRestore =
-          previousChange === undefined ||
-          (previousChange === 'faster' && change === 'slower')
-        restoration = canRestore
-          ? { bpm: activeBpm, passedFermata: false }
-          : undefined
-        previousChange = change
-      }
-      activeBpm = bpm
-      changes.push({ time, bpm })
-    }
-
-    if (aTempo) {
-      if (bpm === undefined && restoration?.passedFermata) {
-        activeBpm = restoration.bpm
-        changes.push({ time, bpm: activeBpm })
-      }
-      restoration = undefined
-      previousChange = undefined
-    }
-
-    if (fermata && restoration) restoration.passedFermata = true
-  }
-
-  if (changes[0]?.time !== 0) changes.unshift({ time: 0, bpm: fallbackBpm })
-  return changes
-}
-
 const getTempoChanges = (
   doc: Document,
   measureStartTicks: number[],
-  fallbackDivisions: number
+  fallbackDivisions: number,
+  fermataTimes: ReadonlySet<number>
 ): TempoChange[] => {
   const firstPart = doc.querySelector('part')
   if (!firstPart) return [{ time: 0, bpm: 120 }]
@@ -299,13 +256,17 @@ const getTempoChanges = (
   const addMarkers = (time: number, markers: TempoMarkers) => {
     markersByTime.set(time, { ...markersByTime.get(time), ...markers })
   }
+  for (const time of fermataTimes) addMarkers(time, { fermata: true })
+
+  const legacyMuseScore = Array.from(
+    doc.querySelectorAll('identification > encoding > software')
+  ).some(({ textContent }) => isLegacyMuseScoreTempoExport(textContent ?? ''))
   let currentDivisions = fallbackDivisions
 
   firstPart.querySelectorAll(':scope > measure').forEach((measure, index) => {
     currentDivisions = getMeasureDivisions(measure, currentDivisions)
     const measureStart = measureStartTicks[index] ?? 0
     let cursor = measureStart
-    let lastNoteTime = measureStart
 
     Array.from(measure.children).forEach((child) => {
       const tag = child.tagName.toLowerCase()
@@ -322,15 +283,8 @@ const getTempoChanges = (
       }
 
       if (tag === 'note') {
-        const durationTicks = getDurationTicks(child, currentDivisions)
-        const isChordNote = Boolean(child.querySelector('chord'))
-        if (child.querySelector('notations > fermata')) {
-          const time = isChordNote ? lastNoteTime : cursor
-          addMarkers(time, { fermata: true })
-        }
-        if (!isChordNote) {
-          lastNoteTime = cursor
-          cursor += durationTicks
+        if (!child.querySelector('chord')) {
+          cursor += getDurationTicks(child, currentDivisions)
         }
         return
       }
@@ -338,18 +292,18 @@ const getTempoChanges = (
       if (tag !== 'direction' && tag !== 'sound') return
 
       const sound = tag === 'sound' ? child : child.querySelector('sound')
-      const rawTempo = sound?.getAttribute('tempo')
-      const metronomeTempo = child.querySelector(
-        'direction-type > metronome > per-minute'
-      )?.textContent
-      const bpm = Number(rawTempo || metronomeTempo || '')
-      const hasNumericTempo = Number.isFinite(bpm) && bpm > 0
-      const hasATempo = Array.from(
-        child.querySelectorAll('direction-type > words')
-      ).some(({ textContent }) =>
-        /^a\s+tempo$/i.test(textContent?.trim() ?? '')
+      const markers = readDirectionTempoMarkers(
+        Array.from(
+          child.querySelectorAll('direction-type > words'),
+          (words) => words.textContent ?? ''
+        ),
+        sound?.getAttribute('tempo'),
+        child.querySelector('direction-type > metronome > per-minute')
+          ?.textContent,
+        legacyMuseScore
       )
-      if (!hasNumericTempo && !hasATempo) return
+      if (markers.bpm === undefined && !markers.aTempo && !markers.ritardando)
+        return
 
       const rawOffset = Number(
         child.querySelector(':scope > offset')?.textContent || '0'
@@ -357,10 +311,7 @@ const getTempoChanges = (
       const offsetTicks = Number.isFinite(rawOffset)
         ? Math.round((rawOffset / currentDivisions) * TICKS_PER_QUARTER)
         : 0
-      addMarkers(Math.max(0, cursor + offsetTicks), {
-        ...(hasNumericTempo && { bpm }),
-        ...(hasATempo && { aTempo: true }),
-      })
+      addMarkers(Math.max(0, cursor + offsetTicks), markers)
     })
   })
 
@@ -853,6 +804,8 @@ export const parseMusicXmlForEvents = async (
   }
 
   const events: NoteEvent[] = []
+  const fermataTimes = new Set<number>()
+  const fermataRanges: FermataRange[] = []
   const fallbackDivisions = getInitialDivisions(doc)
   const partMetaMap = getPartMetaMap(doc)
 
@@ -974,6 +927,7 @@ export const parseMusicXmlForEvents = async (
 
       const startTicks = measureStartTicks[measureIndex] ?? 0
       let measureCursor = startTicks
+      let lastNoteStart = startTicks
 
       // measureChildren の処理
       Array.from(measure.children).forEach((child) => {
@@ -1014,6 +968,18 @@ export const parseMusicXmlForEvents = async (
         const currentTime = voiceTicks.get(voice) ?? startTicks
         const baseTime = Math.max(currentTime, startTicks)
         const startTime = isChord ? baseTime : measureCursor
+        // タイの結合前に、フェルマータが付いた記譜音符の区間だけを保持する。
+        const notatedStart = isChord ? lastNoteStart : measureCursor
+        if (!isChord) lastNoteStart = notatedStart
+        if (note.querySelector('notations > fermata')) {
+          fermataTimes.add(notatedStart)
+          if (!isRest && duration > 0 && !note.querySelector('grace')) {
+            fermataRanges.push({
+              start: notatedStart,
+              end: notatedStart + duration,
+            })
+          }
+        }
         const staff = note.querySelector(':scope > staff')?.textContent || '1'
         const notePlaybackMetadata = {
           staff,
@@ -1300,7 +1266,10 @@ export const parseMusicXmlForEvents = async (
 
   return {
     events: sortedEvents,
-    tempoChanges: getTempoChanges(doc, measureStartTicks, fallbackDivisions),
+    tempoChanges: applyFermataTempo(
+      getTempoChanges(doc, measureStartTicks, fallbackDivisions, fermataTimes),
+      fermataRanges
+    ),
     swingChanges: getSwingChanges(doc, measureStartTicks, fallbackDivisions),
   }
 }

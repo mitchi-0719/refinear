@@ -1,12 +1,17 @@
 import { describe, expect, it } from 'vitest'
 
-import { resolveTempoChanges } from './musicXmlParser'
+import { resolveTempoChanges } from './tempoPlayback'
 
 describe('フェルマータ後の a tempo', () => {
   const resolve = (
     ...markers: [
       number,
-      { bpm?: number; fermata?: boolean; aTempo?: boolean },
+      {
+        bpm?: number
+        fermata?: boolean
+        aTempo?: boolean
+        ritardando?: boolean
+      },
     ][]
   ) => resolveTempoChanges(new Map(markers), 120)
 
