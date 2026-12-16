@@ -3,21 +3,21 @@ import { describe, expect, it } from 'vitest'
 import { applyMasterPlaybackGainDb } from './masterPlaybackGain'
 
 describe('applyMasterPlaybackGainDb', () => {
-  it('マスター音量100%までは一定の補正をかける', () => {
+  it('マスター音量100%で従来の200%と同じ8 dBになり、100%未満にも同じ補正をかける', () => {
     const defaultGain = applyMasterPlaybackGainDb(1, 0)
 
-    expect(defaultGain).toBe(1)
+    expect(defaultGain).toBe(8)
     expect(applyMasterPlaybackGainDb(0.5, -6.02)).toBeCloseTo(
       -6.02 + defaultGain
     )
   })
 
-  it('100%から200%の間で上方向の調整幅を広げる', () => {
+  it('100%から200%までの調整幅を7 dBに保つ', () => {
     const defaultGain = applyMasterPlaybackGainDb(1, 0)
     const maximumGain = applyMasterPlaybackGainDb(2, 6)
 
-    expect(maximumGain).toBe(8)
-    expect(maximumGain - defaultGain).toBeGreaterThan(6)
+    expect(maximumGain).toBe(15)
+    expect(maximumGain - defaultGain).toBe(7)
     expect(applyMasterPlaybackGainDb(1.5, 3)).toBeCloseTo(
       (defaultGain + maximumGain) / 2
     )

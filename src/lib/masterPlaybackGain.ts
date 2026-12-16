@@ -1,4 +1,4 @@
-const BASE_PLAYBACK_GAIN_DB = 1
+const BASE_PLAYBACK_GAIN_DB = 8
 const EXTRA_PLAYBACK_GAIN_AT_MAX_DB = 1
 
 export const applyMasterPlaybackGainDb = (
