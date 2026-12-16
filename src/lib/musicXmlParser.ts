@@ -248,22 +248,24 @@ export const resolveTempoChanges = (
   const changes: TempoChange[] = []
   let activeBpm: number | undefined
   let restoration: { bpm: number; passedFermata: boolean } | undefined
-  let isDecelerating = false
+  let previousChange: 'faster' | 'slower' | undefined
 
   for (const [time, markers] of [...markersByTime].sort(
     ([left], [right]) => left - right
   )) {
     const { bpm, fermata, aTempo } = markers
     if (bpm !== undefined) {
-      if (activeBpm !== undefined && bpm < activeBpm) {
-        // 複数回続けて減速した場合は、どのテンポに戻るかを推測しない。
-        restoration = isDecelerating
-          ? undefined
-          : { bpm: activeBpm, passedFermata: false }
-        isDecelerating = true
-      } else if (activeBpm !== undefined && bpm > activeBpm) {
-        restoration = undefined
-        isDecelerating = false
+      if (activeBpm !== undefined && bpm !== activeBpm) {
+        const change = bpm < activeBpm ? 'slower' : 'faster'
+        // 単独の加減速を対象とし、加速後に一度だけ減速した場合も
+        // 減速直前の BPM を使う。多段の加減速から復帰先は推測しない。
+        const canRestore =
+          previousChange === undefined ||
+          (previousChange === 'faster' && change === 'slower')
+        restoration = canRestore
+          ? { bpm: activeBpm, passedFermata: false }
+          : undefined
+        previousChange = change
       }
       activeBpm = bpm
       changes.push({ time, bpm })
@@ -275,7 +277,7 @@ export const resolveTempoChanges = (
         changes.push({ time, bpm: activeBpm })
       }
       restoration = undefined
-      isDecelerating = false
+      previousChange = undefined
     }
 
     if (fermata && restoration) restoration.passedFermata = true

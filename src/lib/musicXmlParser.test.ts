@@ -25,6 +25,43 @@ describe('フェルマータ後の a tempo', () => {
     ])
   })
 
+  it('一時的な加速の後もフェルマータを経て元の BPM に戻す', () => {
+    expect(
+      resolve(
+        [0, { bpm: 120 }],
+        [192, { bpm: 150 }],
+        [384, { fermata: true }],
+        [576, { aTempo: true }]
+      )
+    ).toEqual([
+      { time: 0, bpm: 120 },
+      { time: 192, bpm: 150 },
+      { time: 576, bpm: 120 },
+    ])
+  })
+
+  it('連続した加速では復帰先を推測しない', () => {
+    expect(
+      resolve(
+        [0, { bpm: 120 }],
+        [192, { bpm: 135 }],
+        [384, { bpm: 150, fermata: true }],
+        [576, { aTempo: true }]
+      ).at(-1)
+    ).toEqual({ time: 384, bpm: 150 })
+  })
+
+  it('加速後の単独の減速はその直前の BPM に戻す', () => {
+    expect(
+      resolve(
+        [0, { bpm: 120 }],
+        [192, { bpm: 150 }],
+        [384, { bpm: 60, fermata: true }],
+        [576, { aTempo: true }]
+      ).at(-1)
+    ).toEqual({ time: 576, bpm: 150 })
+  })
+
   it('a tempo と同時刻の明示 BPM を優先する', () => {
     expect(
       resolve(
