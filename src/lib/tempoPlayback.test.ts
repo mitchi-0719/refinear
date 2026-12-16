@@ -88,6 +88,25 @@ describe('テンポの基準値と rit. からの復帰', () => {
     ).toEqual({})
   })
 
+  it('旧MuseScoreの不可視120は、減速がない80 BPMのフェルマータ後でも無視する', () => {
+    const legacyATempo = readDirectionTempoMarkers(
+      ['a tempo'],
+      '120',
+      undefined,
+      true
+    )
+    expect(
+      resolve([0, { bpm: 80 }], [192, { fermata: true }], [384, legacyATempo])
+    ).toEqual([{ time: 0, bpm: 80 }])
+    expect(
+      resolve(
+        [0, { bpm: 80 }],
+        [192, { fermata: true }],
+        [384, { ...legacyATempo, bpm: 120 }]
+      ).at(-1)
+    ).toEqual({ time: 384, bpm: 120 })
+  })
+
   it('古いMuseScoreの文字の a tempo に添う不可視120だけ補正する', () => {
     expect(isLegacyMuseScoreTempoExport('MuseScore 4.0.0')).toBe(true)
     expect(isLegacyMuseScoreTempoExport('MuseScore Studio 4.5.3')).toBe(true)

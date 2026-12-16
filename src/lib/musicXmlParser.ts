@@ -912,7 +912,6 @@ export const parseMusicXmlForEvents = async (
       instrumentNameById: new Map<string, string>(),
       midiUnpitchedById: new Map<string, number>(),
     }
-    const voiceTicks = new Map<string, number>()
     const pendingTies = new Map<string, PendingTie>()
     const pendingGlissandos = new Map<string, NoteEvent>()
     const dynamicChangesByStaff = getDynamicChangesByStaff(
@@ -965,18 +964,16 @@ export const parseMusicXmlForEvents = async (
         const isStaccato = hasStaccato(note)
         const rollSubdivision = getRollSubdivision(note)
 
-        const currentTime = voiceTicks.get(voice) ?? startTicks
-        const baseTime = Math.max(currentTime, startTicks)
-        const startTime = isChord ? baseTime : measureCursor
+        // 和音を構成する音は先頭の音と同時に始まり、小節カーソルを進めない。
+        const startTime = isChord ? lastNoteStart : measureCursor
+        if (!isChord) lastNoteStart = startTime
         // タイの結合前に、フェルマータが付いた記譜音符の区間だけを保持する。
-        const notatedStart = isChord ? lastNoteStart : measureCursor
-        if (!isChord) lastNoteStart = notatedStart
         if (note.querySelector('notations > fermata')) {
-          fermataTimes.add(notatedStart)
+          fermataTimes.add(startTime)
           if (!isRest && duration > 0 && !note.querySelector('grace')) {
             fermataRanges.push({
-              start: notatedStart,
-              end: notatedStart + duration,
+              start: startTime,
+              end: startTime + duration,
             })
           }
         }
@@ -1023,7 +1020,6 @@ export const parseMusicXmlForEvents = async (
             displayPitch: null,
           })
           if (!isChord) {
-            voiceTicks.set(voice, startTime + duration)
             measureCursor = startTime + duration
           }
           return
@@ -1032,7 +1028,6 @@ export const parseMusicXmlForEvents = async (
         const parsedNote = parseNoteData(note, partMeta, partId)
         if (!parsedNote) {
           if (!isChord) {
-            voiceTicks.set(voice, startTime + duration)
             measureCursor = startTime + duration
           }
           return
@@ -1100,7 +1095,6 @@ export const parseMusicXmlForEvents = async (
           }
 
           if (!isChord) {
-            voiceTicks.set(voice, startTime + duration)
             measureCursor = startTime + duration
           }
           return
@@ -1155,7 +1149,6 @@ export const parseMusicXmlForEvents = async (
           })
 
           if (!isChord) {
-            voiceTicks.set(voice, startTime + duration)
             measureCursor = startTime + duration
           }
           return
@@ -1210,7 +1203,6 @@ export const parseMusicXmlForEvents = async (
           })
 
           if (!isChord) {
-            voiceTicks.set(voice, startTime + duration)
             measureCursor = startTime + duration
           }
           return
@@ -1244,7 +1236,6 @@ export const parseMusicXmlForEvents = async (
         registerGlissando(events[events.length - 1])
 
         if (!isChord) {
-          voiceTicks.set(voice, startTime + duration)
           measureCursor = startTime + duration
         }
       })
