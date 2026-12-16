@@ -235,6 +235,56 @@ const getDurationTicks = (note: Element, divisions: number): number => {
   return Math.round((duration / divisions) * TICKS_PER_QUARTER)
 }
 
+type TempoMarkers = {
+  bpm?: number
+  fermata?: boolean
+  aTempo?: boolean
+}
+
+export const resolveTempoChanges = (
+  markersByTime: ReadonlyMap<number, TempoMarkers>,
+  fallbackBpm: number
+): TempoChange[] => {
+  const changes: TempoChange[] = []
+  let activeBpm: number | undefined
+  let restoration: { bpm: number; passedFermata: boolean } | undefined
+  let isDecelerating = false
+
+  for (const [time, markers] of [...markersByTime].sort(
+    ([left], [right]) => left - right
+  )) {
+    const { bpm, fermata, aTempo } = markers
+    if (bpm !== undefined) {
+      if (activeBpm !== undefined && bpm < activeBpm) {
+        // 複数回続けて減速した場合は、どのテンポに戻るかを推測しない。
+        restoration = isDecelerating
+          ? undefined
+          : { bpm: activeBpm, passedFermata: false }
+        isDecelerating = true
+      } else if (activeBpm !== undefined && bpm > activeBpm) {
+        restoration = undefined
+        isDecelerating = false
+      }
+      activeBpm = bpm
+      changes.push({ time, bpm })
+    }
+
+    if (aTempo) {
+      if (bpm === undefined && restoration?.passedFermata) {
+        activeBpm = restoration.bpm
+        changes.push({ time, bpm: activeBpm })
+      }
+      restoration = undefined
+      isDecelerating = false
+    }
+
+    if (fermata && restoration) restoration.passedFermata = true
+  }
+
+  if (changes[0]?.time !== 0) changes.unshift({ time: 0, bpm: fallbackBpm })
+  return changes
+}
+
 const getTempoChanges = (
   doc: Document,
   measureStartTicks: number[],
@@ -243,13 +293,17 @@ const getTempoChanges = (
   const firstPart = doc.querySelector('part')
   if (!firstPart) return [{ time: 0, bpm: 120 }]
 
-  const changes = new Map<number, number>()
+  const markersByTime = new Map<number, TempoMarkers>()
+  const addMarkers = (time: number, markers: TempoMarkers) => {
+    markersByTime.set(time, { ...markersByTime.get(time), ...markers })
+  }
   let currentDivisions = fallbackDivisions
 
   firstPart.querySelectorAll(':scope > measure').forEach((measure, index) => {
     currentDivisions = getMeasureDivisions(measure, currentDivisions)
     const measureStart = measureStartTicks[index] ?? 0
     let cursor = measureStart
+    let lastNoteTime = measureStart
 
     Array.from(measure.children).forEach((child) => {
       const tag = child.tagName.toLowerCase()
@@ -266,8 +320,15 @@ const getTempoChanges = (
       }
 
       if (tag === 'note') {
-        if (!child.querySelector('chord')) {
-          cursor += getDurationTicks(child, currentDivisions)
+        const durationTicks = getDurationTicks(child, currentDivisions)
+        const isChordNote = Boolean(child.querySelector('chord'))
+        if (child.querySelector('notations > fermata')) {
+          const time = isChordNote ? lastNoteTime : cursor
+          addMarkers(time, { fermata: true })
+        }
+        if (!isChordNote) {
+          lastNoteTime = cursor
+          cursor += durationTicks
         }
         return
       }
@@ -280,7 +341,13 @@ const getTempoChanges = (
         'direction-type > metronome > per-minute'
       )?.textContent
       const bpm = Number(rawTempo || metronomeTempo || '')
-      if (!Number.isFinite(bpm) || bpm <= 0) return
+      const hasNumericTempo = Number.isFinite(bpm) && bpm > 0
+      const hasATempo = Array.from(
+        child.querySelectorAll('direction-type > words')
+      ).some(({ textContent }) =>
+        /^a\s+tempo$/i.test(textContent?.trim() ?? '')
+      )
+      if (!hasNumericTempo && !hasATempo) return
 
       const rawOffset = Number(
         child.querySelector(':scope > offset')?.textContent || '0'
@@ -288,14 +355,14 @@ const getTempoChanges = (
       const offsetTicks = Number.isFinite(rawOffset)
         ? Math.round((rawOffset / currentDivisions) * TICKS_PER_QUARTER)
         : 0
-      changes.set(Math.max(0, cursor + offsetTicks), bpm)
+      addMarkers(Math.max(0, cursor + offsetTicks), {
+        ...(hasNumericTempo && { bpm }),
+        ...(hasATempo && { aTempo: true }),
+      })
     })
   })
 
-  if (!changes.has(0)) changes.set(0, getTempo(doc))
-  return Array.from(changes, ([time, bpm]) => ({ time, bpm })).sort(
-    (left, right) => left.time - right.time
-  )
+  return resolveTempoChanges(markersByTime, getTempo(doc))
 }
 
 const getSwingChanges = (
