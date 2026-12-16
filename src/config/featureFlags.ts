@@ -21,5 +21,6 @@ export const appEnvironment = {
  */
 export const featureFlags = {
   demoButton: appEnvironment.isDebugEnabled,
+  playbackGain: isEnabled(import.meta.env.VITE_FEATURE_PLAYBACK_GAIN),
   scoreExport: isEnabled(import.meta.env.VITE_FEATURE_SCORE_EXPORT),
 } as const
