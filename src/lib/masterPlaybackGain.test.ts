@@ -12,15 +12,13 @@ describe('applyMasterPlaybackGainDb', () => {
     )
   })
 
-  it('100%から200%までの調整幅を7 dBに保つ', () => {
+  it('100%から200%までの調整幅を3.5 dBに抑える', () => {
     const defaultGain = applyMasterPlaybackGainDb(1, 0)
     const maximumGain = applyMasterPlaybackGainDb(2, 6)
 
-    expect(maximumGain).toBe(15)
-    expect(maximumGain - defaultGain).toBe(7)
-    expect(applyMasterPlaybackGainDb(1.5, 3)).toBeCloseTo(
-      (defaultGain + maximumGain) / 2
-    )
+    expect(maximumGain).toBe(11.5)
+    expect(maximumGain - defaultGain).toBe(3.5)
+    expect(applyMasterPlaybackGainDb(1.5, 3)).toBeCloseTo(9.75)
     expect(applyMasterPlaybackGainDb(3, 6)).toBe(maximumGain)
   })
 

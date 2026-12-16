@@ -1,15 +1,15 @@
 const BASE_PLAYBACK_GAIN_DB = 8
-const EXTRA_PLAYBACK_GAIN_AT_MAX_DB = 1
+const PLAYBACK_GAIN_ADJUSTMENT_AT_MAX_DB = -2.5
 
 export const applyMasterPlaybackGainDb = (
   volume: number,
   mixerDecibels: number
 ): number => {
-  // 初期値（100%）までは一定の補正、100〜200%では上方向の調整幅を広げる。
+  // 初期値（100%）までの補正は変えず、100〜200%ではミキサーの上げ幅を抑える。
   const boostRatio = Math.min(1, Math.max(0, volume - 1))
   return (
     mixerDecibels +
     BASE_PLAYBACK_GAIN_DB +
-    boostRatio * EXTRA_PLAYBACK_GAIN_AT_MAX_DB
+    boostRatio * PLAYBACK_GAIN_ADJUSTMENT_AT_MAX_DB
   )
 }
