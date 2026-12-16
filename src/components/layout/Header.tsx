@@ -19,6 +19,7 @@ export const Header = ({ hasScore, onOpenInstallGuide }: HeaderProps) => {
 
   const returnHome = () => {
     reset()
+    window.scrollTo({ top: 0, behavior: 'instant' })
   }
 
   return (
