@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import type * as ToneModule from 'tone'
 
-import { featureFlags } from '../config/featureFlags'
 import { DRUM_MAP, MIDI_UNPITCHED_TO_KEY } from '../constants/drum'
 import { PIANO_MAP } from '../constants/piano'
 import { configurePlaybackAudioSession } from '../lib/audioSession'
@@ -200,8 +199,7 @@ const mixerValueToDecibels = (volume: number, maxBoostDb: number) => {
 const masterValueToDecibels = (volume: number) =>
   applyMasterPlaybackGainDb(
     volume,
-    mixerValueToDecibels(volume, MAX_MASTER_BOOST_DB),
-    featureFlags.playbackGain
+    mixerValueToDecibels(volume, MAX_MASTER_BOOST_DB)
   )
 const getSamplerVolumeMultiplier = (samplerId: string) =>
   samplerId === 'drum' ? DRUM_VOLUME_MULTIPLIER : 1
