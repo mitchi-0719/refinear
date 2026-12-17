@@ -52,7 +52,7 @@ export const readDirectionTempoMarkers = (
 export const resolveTempoChanges = (
   markersByTime: ReadonlyMap<number, TempoMarkers>,
   fallbackBpm: number,
-  hasMuseScoreRitardando = false
+  nativeRitardandoStarts: ReadonlySet<number> = new Set()
 ): TempoChange[] => {
   const changes: TempoChange[] = []
   let activeBpm: number | undefined
@@ -65,10 +65,13 @@ export const resolveTempoChanges = (
   )) {
     const { bpm, fermata, aTempo, ritardando } = markers
 
-    // 最初の rit. の直前を保持し、以後の段階的な減速や繰り返し表示では更新しない。
-    if (ritardando)
-      beforeRitardando ??=
-        activeBpm ?? (hasMuseScoreRitardando ? fallbackBpm : undefined)
+    if (nativeRitardandoStarts.has(time)) {
+      // MuseScore は開始位置の明示 BPM を基準にする。曲頭の指定も既定値より優先する。
+      beforeRitardando = bpm ?? activeBpm ?? fallbackBpm
+    } else if (ritardando) {
+      // MusicXML の数値列は最初の減速直前を保持し、繰り返し表示では更新しない。
+      beforeRitardando ??= activeBpm
+    }
 
     if (bpm !== undefined) {
       if (activeBpm !== undefined && bpm !== activeBpm) {
@@ -93,7 +96,7 @@ export const resolveTempoChanges = (
       if (
         bpm === undefined &&
         restoreBpm !== undefined &&
-        (restoreBpm !== activeBpm || hasMuseScoreRitardando)
+        (restoreBpm !== activeBpm || nativeRitardandoStarts.size > 0)
       ) {
         activeBpm = restoreBpm
         changes.push({ time, bpm: restoreBpm })

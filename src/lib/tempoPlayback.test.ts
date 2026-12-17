@@ -33,6 +33,22 @@ describe('テンポの基準値と rit. からの復帰', () => {
     ])
   })
 
+  it.each([0, 768])(
+    'MSCZのrit.開始と同じ位置の明示BPMに復帰する (%i ticks)',
+    (start) => {
+      const markers = new Map<number, TempoMarkers>()
+      if (start !== 0) markers.set(0, { bpm: 90 })
+      markers.set(start, { ritardando: true, bpm: 80 })
+      markers.set(start + 768, { aTempo: true })
+      expect(
+        resolveTempoChanges(markers, 120, new Set([start])).at(-1)
+      ).toEqual({
+        time: start + 768,
+        bpm: 80,
+      })
+    }
+  )
+
   it('数値が後から現れる場合も、rit. の前のテンポを保持する', () => {
     expect(
       resolve(

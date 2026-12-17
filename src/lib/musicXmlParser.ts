@@ -325,7 +325,7 @@ const getTempoChanges = (
   const base = resolveTempoChanges(
     markersByTime,
     gradualTempos.length ? 120 : getTempo(doc),
-    gradualTempos.length > 0
+    new Set(gradualTempos.map(({ start }) => start))
   )
   return gradualTempos.length
     ? applyMuseScoreGradualTempos(base, gradualTempos)

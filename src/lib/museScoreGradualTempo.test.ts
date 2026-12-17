@@ -37,6 +37,23 @@ describe('MuseScore Studio 4.7 gradual tempo', () => {
     ])
   })
 
+  it('matches a 4.7.8 MIDI export with a 62% rit. and a tempo at the barline', () => {
+    // Official 4.7.8 CLI: one 4/4 bar at 80 bpm, linear rit. from beat 1.
+    const changes = applyMuseScoreGradualTempos(
+      [
+        { time: 0, bpm: 80 },
+        { time: 768, bpm: 80 },
+      ],
+      rangesFrom([{ ...metadata, startMeasure: 0, endMeasure: 1 }])
+    )
+    expect(changes.map(({ time }) => (time * 480) / 192)).toEqual([
+      0, 240, 480, 720, 960, 1200, 1440, 1680, 1920,
+    ])
+    expect(changes.map(({ bpm }) => Math.round(60e6 / bpm))).toEqual([
+      750000, 787402, 828730, 874636, 925926, 983607, 1048951, 1123596, 750000,
+    ])
+  })
+
   it('keeps fractional transport ticks for spans that end between beats', () => {
     const tempos = applyMuseScoreGradualTempos(
       [{ time: 0, bpm: 80 }],

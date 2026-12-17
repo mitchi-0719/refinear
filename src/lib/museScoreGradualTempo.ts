@@ -113,6 +113,9 @@ const progressAt = (fraction: number, easing: MuseScoreTempoEasing): number => {
   }
 }
 
+// 4.7.8 rounds both the written tempo and every generated sample in beats per second.
+const roundBps = (bps: number) => Math.round(bps * 1e6) / 1e6
+
 export const applyMuseScoreGradualTempos = (
   baseTempos: readonly TempoChange[],
   ranges: readonly GradualTempoRange[]
@@ -140,14 +143,14 @@ export const applyMuseScoreGradualTempos = (
       Math.floor(duration / MUSESCORE_TICKS_PER_QUARTER)
     )
     const spacing = Math.fround(duration / steps)
+    const baseBps = roundBps(baseBpm / 60)
     for (let index = 0; index <= steps; index += 1) {
       const sourceTick = startTick + Math.trunc(Math.fround(index * spacing))
       const time = sourceTick / scale
       if (tempoMap.has(time)) continue
       const bps =
-        (baseBpm / 60) * (1 + (factor - 1) * progressAt(index / steps, easing))
-      // 4.7.8 rounds to six decimal places in beats per second.
-      const bpm = (Math.round(bps * 1e6) / 1e6) * 60
+        baseBps * (1 + (factor - 1) * progressAt(index / steps, easing))
+      const bpm = roundBps(bps) * 60
       if (Number.isFinite(bpm) && bpm > 0) tempoMap.set(time, bpm)
     }
   }
