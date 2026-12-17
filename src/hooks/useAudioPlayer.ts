@@ -780,7 +780,9 @@ export const useAudioPlayer = (
           change.bpm * tempoMultiplierRef.current,
           time
         )
-      }, `${change.time}i`)
+        // Numeric Ticks preserves sub-tick MuseScore positions; the "Ni"
+        // string form accepts integers only.
+      }, Tone.Ticks(change.time))
       tempoScheduleIdsRef.current.push(id)
     })
 

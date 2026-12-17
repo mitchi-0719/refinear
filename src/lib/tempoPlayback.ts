@@ -51,7 +51,8 @@ export const readDirectionTempoMarkers = (
 
 export const resolveTempoChanges = (
   markersByTime: ReadonlyMap<number, TempoMarkers>,
-  fallbackBpm: number
+  fallbackBpm: number,
+  hasMuseScoreRitardando = false
 ): TempoChange[] => {
   const changes: TempoChange[] = []
   let activeBpm: number | undefined
@@ -65,7 +66,9 @@ export const resolveTempoChanges = (
     const { bpm, fermata, aTempo, ritardando } = markers
 
     // 最初の rit. の直前を保持し、以後の段階的な減速や繰り返し表示では更新しない。
-    if (ritardando) beforeRitardando ??= activeBpm
+    if (ritardando)
+      beforeRitardando ??=
+        activeBpm ?? (hasMuseScoreRitardando ? fallbackBpm : undefined)
 
     if (bpm !== undefined) {
       if (activeBpm !== undefined && bpm !== activeBpm) {
@@ -90,7 +93,7 @@ export const resolveTempoChanges = (
       if (
         bpm === undefined &&
         restoreBpm !== undefined &&
-        restoreBpm !== activeBpm
+        (restoreBpm !== activeBpm || hasMuseScoreRitardando)
       ) {
         activeBpm = restoreBpm
         changes.push({ time, bpm: restoreBpm })

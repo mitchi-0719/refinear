@@ -1,5 +1,10 @@
 import { isAccidentalImpliedByKeySignature, isPitchStep } from './keySignature'
 import { logger } from './logger'
+import {
+  MUSESCORE_GRADUAL_TEMPO_FIELD,
+  type MuseScoreGradualTempo,
+  isMuseScoreTempoEasing,
+} from './museScoreGradualTempo'
 
 interface MusicScoreExport {
   musicXml: string
@@ -57,6 +62,7 @@ type MscxPlaybackData = {
   harmonies: Array<MscxHarmony | null>
   chordPlayback: MscxChordPlayback[]
   swingMarkers: MscxSwingMarker[]
+  gradualTempos: MuseScoreGradualTempo[]
   staffNotations: MscxStaffNotation[]
 }
 
@@ -415,7 +421,58 @@ const normalizeMscxSwingUnit = (value: string): MscxSwingUnit | undefined => {
   return undefined
 }
 
-const extractMscxSwingMarkers = (doc: Document): MscxSwingMarker[] => {
+const getMscxGradualTempo = (
+  spanner: Element,
+  startMeasure: number,
+  startOffset: number
+): MuseScoreGradualTempo | null => {
+  if (spanner.getAttribute('type') !== 'GradualTempoChange') return null
+  const line = getDirectChild(spanner, 'GradualTempoChange')
+  const next = getDirectChild(spanner, 'next')
+  const location = next && getDirectChild(next, 'location')
+  if (!line || !location) return null
+  const type = getDirectChildText(line, 'tempoChangeType').trim()
+  if (type !== 'ritardando' && type !== 'rallentando') return null
+  const play = getDirectChildText(line, 'play').trim()
+  if (play === '0' || play === 'false') return null
+  const rawFactor = getDirectChildText(line, 'tempoChangeFactor').trim()
+  const factor = rawFactor ? Number(rawFactor) : 0.75
+  const easing =
+    getDirectChildText(line, 'tempoEasingMethod').trim() || 'normal'
+  if (
+    !Number.isFinite(factor) ||
+    factor <= 0 ||
+    !isMuseScoreTempoEasing(easing)
+  ) {
+    return null
+  }
+
+  // The end location is relative to both the measure index and its in-measure
+  // fraction. For example, a span from beat 3 to beat 1 of the next measure
+  // stores measures = 1 and fractions = -1/2.
+  const measureDelta = Number(getDirectChildText(location, 'measures') || '0')
+  const rawFraction = getDirectChildText(location, 'fractions').trim()
+  const offsetDelta = rawFraction ? parseFraction(rawFraction) : 0
+  if (
+    !Number.isSafeInteger(measureDelta) ||
+    measureDelta < 0 ||
+    offsetDelta === null
+  ) {
+    return null
+  }
+  const endOffset = startOffset + offsetDelta
+  if (endOffset < -1e-8 || startOffset < 0) return null
+  return {
+    startMeasure,
+    startOffset,
+    endMeasure: startMeasure + measureDelta,
+    endOffset: Math.max(0, endOffset),
+    factor,
+    easing,
+  }
+}
+
+const extractMscxDirections = (doc: Document) => {
   const partByStaffId = new Map<
     string,
     { partIndex: number; staffNumber: number }
@@ -437,7 +494,8 @@ const extractMscxSwingMarkers = (doc: Document): MscxSwingMarker[] => {
     }
   )
 
-  const markers: MscxSwingMarker[] = []
+  const swingMarkers: MscxSwingMarker[] = []
+  const gradualTempos: MuseScoreGradualTempo[] = []
   doc.querySelectorAll('Score > Staff').forEach((staff) => {
     const staffId = staff.getAttribute('id')
     const staffTarget = staffId ? partByStaffId.get(staffId) : undefined
@@ -472,6 +530,19 @@ const extractMscxSwingMarkers = (doc: Document): MscxSwingMarker[] => {
 
             if (child.tagName === 'endTuplet') {
               tupletRatios.pop()
+              return
+            }
+
+            if (
+              child.tagName === 'Spanner' &&
+              staff.parentElement?.parentElement === doc.documentElement
+            ) {
+              const gradualTempo = getMscxGradualTempo(
+                child,
+                measureIndex,
+                cursor
+              )
+              if (gradualTempo) gradualTempos.push(gradualTempo)
               return
             }
 
@@ -519,7 +590,7 @@ const extractMscxSwingMarkers = (doc: Document): MscxSwingMarker[] => {
               return
             }
 
-            markers.push({
+            swingMarkers.push({
               measureIndex,
               offsetInWholeNotes: Math.max(0, cursor),
               unit,
@@ -533,7 +604,7 @@ const extractMscxSwingMarkers = (doc: Document): MscxSwingMarker[] => {
     )
   })
 
-  return markers
+  return { swingMarkers, gradualTempos }
 }
 
 const parseMscxPlaybackData = (mscx: string): MscxPlaybackData | null => {
@@ -543,7 +614,7 @@ const parseMscxPlaybackData = (mscx: string): MscxPlaybackData | null => {
   return {
     harmonies: extractMscxHarmonies(doc),
     chordPlayback: extractMscxChordPlayback(doc),
-    swingMarkers: extractMscxSwingMarkers(doc),
+    ...extractMscxDirections(doc),
     staffNotations: extractMscxStaffNotations(doc),
   }
 }
@@ -1045,6 +1116,36 @@ const restoreSwingDirections = (
   return new XMLSerializer().serializeToString(doc)
 }
 
+const restoreGradualTempoMetadata = (
+  musicXml: string,
+  settings: MuseScoreGradualTempo[]
+): string => {
+  if (settings.length === 0) return musicXml
+
+  const doc = new DOMParser().parseFromString(musicXml, 'application/xml')
+  const score = doc.documentElement
+  if (score.tagName !== 'score-partwise') return musicXml
+
+  let identification = getDirectChild(score, 'identification')
+  if (!identification) {
+    identification = doc.createElement('identification')
+    const next = Array.from(score.children).find((child) =>
+      ['defaults', 'credit', 'part-list'].includes(child.tagName)
+    )
+    score.insertBefore(identification, next ?? null)
+  }
+  let miscellaneous = getDirectChild(identification, 'miscellaneous')
+  if (!miscellaneous) {
+    miscellaneous = doc.createElement('miscellaneous')
+    identification.append(miscellaneous)
+  }
+  const entry = doc.createElement('miscellaneous-field')
+  entry.setAttribute('name', MUSESCORE_GRADUAL_TEMPO_FIELD)
+  entry.textContent = JSON.stringify(settings)
+  miscellaneous.append(entry)
+  return new XMLSerializer().serializeToString(doc)
+}
+
 const restorePlaybackMetadataFromMscz = async (
   musicXml: string,
   fileBinary: Uint8Array
@@ -1059,8 +1160,18 @@ const restorePlaybackMetadataFromMscz = async (
   const playbackData = parseMscxPlaybackData(mscx)
   if (!playbackData) return { musicXml }
 
-  const { harmonies, chordPlayback, staffNotations, swingMarkers } =
-    playbackData
+  const {
+    harmonies,
+    chordPlayback,
+    staffNotations,
+    swingMarkers,
+    gradualTempos,
+  } = playbackData
+  const restoreDirections = (xml: string) =>
+    restoreGradualTempoMetadata(
+      restoreSwingDirections(xml, swingMarkers),
+      gradualTempos
+    )
   const musicXmlWithKeySignatures = restoreKeySignatures(
     musicXml,
     staffNotations
@@ -1071,7 +1182,7 @@ const restorePlaybackMetadataFromMscz = async (
   )
   if (!harmonies.some((harmony) => harmony !== null)) {
     return {
-      musicXml: restoreSwingDirections(musicXmlWithTremolos, swingMarkers),
+      musicXml: restoreDirections(musicXmlWithTremolos),
     }
   }
 
@@ -1082,7 +1193,7 @@ const restorePlaybackMetadataFromMscz = async (
       mscxHarmonyCount: harmonies.length,
     })
     return {
-      musicXml: restoreSwingDirections(musicXmlWithTremolos, swingMarkers),
+      musicXml: restoreDirections(musicXmlWithTremolos),
     }
   }
 
@@ -1095,7 +1206,7 @@ const restorePlaybackMetadataFromMscz = async (
     }
   )
   return {
-    musicXml: restoreSwingDirections(musicXmlWithHarmonies, swingMarkers),
+    musicXml: restoreDirections(musicXmlWithHarmonies),
   }
 }
 

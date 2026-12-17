@@ -4,6 +4,10 @@ import {
 } from '../constants/drum'
 import { applyGraceNotePlaybackTiming } from './graceNotePlayback'
 import { logger } from './logger'
+import {
+  applyMuseScoreGradualTempos,
+  readMuseScoreGradualTempos,
+} from './museScoreGradualTempo'
 import type { SwingChange, SwingUnit } from './swingPlayback'
 import {
   type FermataRange,
@@ -247,7 +251,8 @@ const getTempoChanges = (
   doc: Document,
   measureStartTicks: number[],
   fallbackDivisions: number,
-  fermataTimes: ReadonlySet<number>
+  fermataTimes: ReadonlySet<number>,
+  measureBoundaries: number[]
 ): TempoChange[] => {
   const firstPart = doc.querySelector('part')
   if (!firstPart) return [{ time: 0, bpm: 120 }]
@@ -257,6 +262,8 @@ const getTempoChanges = (
     markersByTime.set(time, { ...markersByTime.get(time), ...markers })
   }
   for (const time of fermataTimes) addMarkers(time, { fermata: true })
+  const gradualTempos = readMuseScoreGradualTempos(doc, measureBoundaries)
+  for (const { start } of gradualTempos) addMarkers(start, { ritardando: true })
 
   const legacyMuseScore = Array.from(
     doc.querySelectorAll('identification > encoding > software')
@@ -315,7 +322,14 @@ const getTempoChanges = (
     })
   })
 
-  return resolveTempoChanges(markersByTime, getTempo(doc))
+  const base = resolveTempoChanges(
+    markersByTime,
+    gradualTempos.length ? 120 : getTempo(doc),
+    gradualTempos.length > 0
+  )
+  return gradualTempos.length
+    ? applyMuseScoreGradualTempos(base, gradualTempos)
+    : base
 }
 
 const getSwingChanges = (
@@ -811,6 +825,7 @@ export const parseMusicXmlForEvents = async (
 
   // 各小節の絶対開始ティック数を事前に算出する
   const measureStartTicks: number[] = []
+  let scoreEndTick = 0
   const firstPart = doc.querySelector('part')
   if (firstPart) {
     let currentBeats = 4
@@ -903,6 +918,7 @@ export const parseMusicXmlForEvents = async (
 
       accumulatedTicks += measureLengthTicks
     })
+    scoreEndTick = accumulatedTicks
   }
 
   doc.querySelectorAll('part').forEach((part) => {
@@ -1258,7 +1274,10 @@ export const parseMusicXmlForEvents = async (
   return {
     events: sortedEvents,
     tempoChanges: applyFermataTempo(
-      getTempoChanges(doc, measureStartTicks, fallbackDivisions, fermataTimes),
+      getTempoChanges(doc, measureStartTicks, fallbackDivisions, fermataTimes, [
+        ...measureStartTicks,
+        scoreEndTick,
+      ]),
       fermataRanges
     ),
     swingChanges: getSwingChanges(doc, measureStartTicks, fallbackDivisions),
