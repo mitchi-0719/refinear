@@ -6,6 +6,7 @@ import { DRUM_MAP, MIDI_UNPITCHED_TO_KEY } from '../constants/drum'
 import { PIANO_MAP } from '../constants/piano'
 import { configurePlaybackAudioSession } from '../lib/audioSession'
 import { logger } from '../lib/logger'
+import { applyMasterPlaybackGainDb } from '../lib/masterPlaybackGain'
 import type { NoteEvent, SamplerId, TempoChange } from '../lib/musicXmlParser'
 import { type SwingChange, getSwingPlaybackTiming } from '../lib/swingPlayback'
 import { useScoreStore } from '../stores/useScoreStore'
@@ -194,6 +195,12 @@ const mixerValueToDecibels = (volume: number, maxBoostDb: number) => {
 
   return (clampedVolume - DEFAULT_VOLUME) * maxBoostDb
 }
+// 楽譜・タップ試聴・メトロノームに共通の補正を、出力リミッターの手前で適用する。
+const masterValueToDecibels = (volume: number) =>
+  applyMasterPlaybackGainDb(
+    volume,
+    mixerValueToDecibels(volume, MAX_MASTER_BOOST_DB)
+  )
 const getSamplerVolumeMultiplier = (samplerId: string) =>
   samplerId === 'drum' ? DRUM_VOLUME_MULTIPLIER : 1
 // mf (velocity 80) をミキサーで指定した音量そのものとして扱い、
@@ -554,10 +561,7 @@ export const useAudioPlayer = (
       MASTER_LIMITER_THRESHOLD_DB
     ).toDestination()
     masterChannelRef.current = new Tone.Channel({
-      volume: mixerValueToDecibels(
-        mixerStateRef.current.masterVolume,
-        MAX_MASTER_BOOST_DB
-      ),
+      volume: masterValueToDecibels(mixerStateRef.current.masterVolume),
     }).connect(masterLimiterRef.current)
     metronomeChannelRef.current = new Tone.Channel().connect(
       masterChannelRef.current
@@ -753,7 +757,7 @@ export const useAudioPlayer = (
     })
 
     masterChannelRef.current?.volume.rampTo(
-      mixerValueToDecibels(mixerState.masterVolume, MAX_MASTER_BOOST_DB),
+      masterValueToDecibels(mixerState.masterVolume),
       VOLUME_RAMP_SECONDS
     )
 
