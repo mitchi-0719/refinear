@@ -9,6 +9,7 @@ import { logger } from '../lib/logger'
 import { applyMasterPlaybackGainDb } from '../lib/masterPlaybackGain'
 import type { NoteEvent, SamplerId, TempoChange } from '../lib/musicXmlParser'
 import { type SwingChange, getSwingPlaybackTiming } from '../lib/swingPlayback'
+import { getTempoSpanSeconds } from '../lib/tempoPlayback'
 import { useScoreStore } from '../stores/useScoreStore'
 
 type AudioPlayerOptions = {
@@ -136,28 +137,8 @@ const DRUM_ROLL_VOLUME_MULTIPLIER = 0.2
 const REFERENCE_DYNAMIC_VELOCITY = 80
 const DYNAMIC_GAIN_EXPONENT = 2
 
-const ticksToScoreSeconds = (ticks: number, tempoChanges: TempoChange[]) => {
-  const changes = tempoChanges.length ? tempoChanges : [{ time: 0, bpm: 120 }]
-  let seconds = 0
-  let previousTicks = 0
-  let bpm = changes[0]?.bpm ?? 120
-
-  for (const change of changes) {
-    if (change.time <= previousTicks) {
-      bpm = change.bpm
-      continue
-    }
-    if (change.time >= ticks) break
-    seconds += ((change.time - previousTicks) / TICKS_PER_QUARTER) * (60 / bpm)
-    previousTicks = change.time
-    bpm = change.bpm
-  }
-
-  return (
-    seconds +
-    (Math.max(0, ticks - previousTicks) / TICKS_PER_QUARTER) * (60 / bpm)
-  )
-}
+const ticksToScoreSeconds = (ticks: number, tempoChanges: TempoChange[]) =>
+  getTempoSpanSeconds(tempoChanges, 0, ticks)
 
 const scoreSecondsToTicks = (seconds: number, tempoChanges: TempoChange[]) => {
   const changes = tempoChanges.length ? tempoChanges : [{ time: 0, bpm: 120 }]
@@ -785,6 +766,7 @@ export const useAudioPlayer = (
         time: `${playbackTiming.time}i`,
         event,
         playbackDuration: playbackTiming.duration,
+        playbackStart: playbackTiming.time,
       }
     })
 
@@ -802,13 +784,22 @@ export const useAudioPlayer = (
           change.bpm * tempoMultiplierRef.current,
           time
         )
-      }, `${change.time}i`)
+        // Numeric Ticks preserves sub-tick MuseScore positions; the "Ni"
+        // string form accepts integers only.
+      }, Tone.Ticks(change.time))
       tempoScheduleIdsRef.current.push(id)
     })
 
     partRef.current = new Tone.Part((time, value) => {
-      const { event, playbackDuration } = value
+      const { event, playbackDuration, playbackStart } = value
       if (event.isRest || event.isTieContinuation) return
+
+      const playbackSeconds = (duration: number, offset = 0) =>
+        getTempoSpanSeconds(
+          tempoChanges,
+          playbackStart + offset,
+          playbackStart + offset + duration
+        ) / tempoMultiplierRef.current
 
       const glissandoDuration =
         event.glissandoDuration === null
@@ -840,7 +831,8 @@ export const useAudioPlayer = (
           const channel = partChannelsRef.current[event.partId]
           if (!buffers || !channel) return
 
-          const endTime = time + Tone.Ticks(glissandoDuration).toSeconds()
+          const durationSeconds = playbackSeconds(glissandoDuration)
+          const endTime = time + durationSeconds
           const pianoKeyMap = getPianoSampleKeyByMidi(Tone)
           const sampleKeys = Array.from(
             new Set([
@@ -872,7 +864,7 @@ export const useAudioPlayer = (
               source.dispose()
             }
             source.playbackRate.linearRampToValueAtTime(endRate, endTime)
-            source.start(time, 0, `${glissandoDuration}i`, sourceGain)
+            source.start(time, 0, durationSeconds, sourceGain)
           })
           return
         }
@@ -899,7 +891,7 @@ export const useAudioPlayer = (
           // 頭の音を約2/3保持し、中間音は末尾1/3で重ならないよう順に鳴らす。
           sampler.triggerAttackRelease(
             event.playbackKey,
-            `${Math.min(playbackDuration, headDuration)}i`,
+            playbackSeconds(Math.min(playbackDuration, headDuration)),
             time,
             getDynamicGain(event.velocity) *
               samplerVolumeMultiplier *
@@ -914,13 +906,11 @@ export const useAudioPlayer = (
             )
             if (!playbackKey) continue
 
+            const offset = headDuration + (index - 1) * stepDuration
             glissandoSampler.triggerAttackRelease(
               playbackKey,
-              `${Math.max(1, stepDuration * 0.95)}i`,
-              time +
-                Tone.Ticks(
-                  headDuration + (index - 1) * stepDuration
-                ).toSeconds(),
+              playbackSeconds(Math.max(1, stepDuration * 0.95), offset),
+              time + playbackSeconds(offset),
               getDynamicGain(event.velocity) *
                 samplerVolumeMultiplier *
                 GLISSANDO_VOLUME_MULTIPLIER
@@ -945,8 +935,8 @@ export const useAudioPlayer = (
           ) {
             sampler.triggerAttackRelease(
               event.playbackKey,
-              `${hitDuration}i`,
-              time + Tone.Ticks(offset).toSeconds(),
+              playbackSeconds(hitDuration, offset),
+              time + playbackSeconds(offset),
               getDynamicGain(event.velocity) *
                 samplerVolumeMultiplier *
                 DRUM_ROLL_VOLUME_MULTIPLIER
@@ -960,7 +950,7 @@ export const useAudioPlayer = (
         const gateTime = event.isStaccato ? 0.5 : 1
         sampler.triggerAttackRelease(
           event.playbackKey,
-          `${playbackDuration * gateTime}i`,
+          playbackSeconds(playbackDuration * gateTime),
           time,
           getDynamicGain(event.velocity) * samplerVolumeMultiplier
         )
